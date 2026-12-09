@@ -1,0 +1,187 @@
+# Render Penjaga Jembatan KIT ("Penjaga Jembatan yang Dibayar Cerita", 14_penjaga_jembatan,
+# 60.570 s, 1818 frames, 1080x1920 @30fps, narasi timing Piper; suara final Bill dipasang lokal)
+# di GitHub Actions — pola terbukti render-tahanan.yml.
+# Test = frame 55-73, melintasi dissolve tolak->bayarcerita di f63 (overlay beku N=5).
+# Full = 12 job paralel (total 1834 frame). Output frame JPEG per chunk;
+# stitch + mux narasi lokal dengan public/14_penjaga_jembatan/vo_track.mp3.
+# Cara pakai: Actions > "Render Penjaga Jembatan KIT chunks" > mode test, lalu full.
+# Frame 155 harus kapal selamat di depan penjaga-jembatan gelap; frame 165 penjaga di ruang lampu.
+# TIDAK ada mining / crypto — ini render video biasa (Remotion + Three.js).
+
+name: Render Penjaga Jembatan KIT chunks
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = frame 55-73 melintasi dissolve f63 (validasi pipeline); full = 12 rentang paralel, 1818 frame; stills = rentang frame apa pun (input frames)"
+        required: true
+        default: test
+        type: choice
+        options:
+          - test
+          - full
+          - stills
+      frames:
+        description: "mode stills: rentang frame yang di-render, mis. 385-385 (1 frame)"
+        required: false
+        default: "0-69"
+        type: string
+      scale:
+        description: "Skala ukuran output: 1 = 1080x1920; 1.3333 = 1440x2560 (2K)"
+        required: true
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "1.3333"
+      chunk_set:
+        description: "Gelombang chunk mode full: all = 12 chunk"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - "all"
+
+permissions:
+  contents: read
+
+jobs:
+  # ---- Mode test: frame 152-170 melintasi dissolve selamat->tanya f160 ----
+  test:
+    if: inputs.mode == 'test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install headless-Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 ffmpeg python3
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+      - name: Locate chrome-headless-shell
+        run: |
+          CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | head -1)
+          if [ -z "$CHROME" ]; then npx remotion browser ensure; CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell | head -1); fi
+          echo "CHROME_EXECUTABLE=$CHROME" >> "$GITHUB_ENV"
+          test -x "$CHROME" && echo "chrome OK: $CHROME" || (echo "chrome NOT FOUND"; exit 1)
+      - name: Render frames 55-73
+        env:
+          VIDEO: 14_penjaga_jembatan
+          REMOTION_TMP: ${{ github.workspace }}/remotion-tmp
+        run: |
+          node scripts/render-frames-kit.mjs out/kit/frames-test "55-73" "${{ inputs.scale }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: penjaga-jembatan-test
+          path: out/kit/frames-test
+          retention-days: 5
+
+  # ---- Mode stills: rentang frame apa pun (input `frames`) ----
+  stills:
+    if: inputs.mode == 'stills'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install headless-Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 ffmpeg python3
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+      - name: Locate chrome-headless-shell
+        run: |
+          CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | head -1)
+          if [ -z "$CHROME" ]; then npx remotion browser ensure; CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell | head -1); fi
+          echo "CHROME_EXECUTABLE=$CHROME" >> "$GITHUB_ENV"
+          test -x "$CHROME" && echo "chrome OK: $CHROME" || (echo "chrome NOT FOUND"; exit 1)
+      - name: Render frames ${{ inputs.frames }}
+        env:
+          VIDEO: 14_penjaga_jembatan
+          REMOTION_TMP: ${{ github.workspace }}/remotion-tmp
+        run: |
+          node scripts/render-frames-kit.mjs out/kit/frames-stills "${{ inputs.frames }}" "${{ inputs.scale }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: penjaga-jembatan-stills
+          path: out/kit/frames-stills
+          retention-days: 5
+
+  # ---- Mode full: 12 job paralel, 1818 frame (0..1817) ----
+  render:
+    if: inputs.mode == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chunk: "c01"
+            range: "0-151"
+          - chunk: "c02"
+            range: "152-303"
+          - chunk: "c03"
+            range: "304-455"
+          - chunk: "c04"
+            range: "456-607"
+          - chunk: "c05"
+            range: "608-759"
+          - chunk: "c06"
+            range: "760-911"
+          - chunk: "c07"
+            range: "912-1063"
+          - chunk: "c08"
+            range: "1064-1215"
+          - chunk: "c09"
+            range: "1216-1367"
+          - chunk: "c10"
+            range: "1368-1519"
+          - chunk: "c11"
+            range: "1520-1671"
+          - chunk: "c12"
+            range: "1672-1817"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install headless-Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 ffmpeg python3
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+      - name: Locate chrome-headless-shell
+        run: |
+          CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | head -1)
+          if [ -z "$CHROME" ]; then npx remotion browser ensure; CHROME=$(ls node_modules/.remotion/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell | head -1); fi
+          echo "CHROME_EXECUTABLE=$CHROME" >> "$GITHUB_ENV"
+          test -x "$CHROME" && echo "chrome OK: $CHROME" || (echo "chrome NOT FOUND"; exit 1)
+      - name: Render frames ${{ matrix.chunk }} (${{ matrix.range }})
+        env:
+          VIDEO: 14_penjaga_jembatan
+          REMOTION_TMP: ${{ github.workspace }}/remotion-tmp
+        run: |
+          node scripts/render-frames-kit.mjs out/kit/frames-${{ matrix.chunk }} "${{ matrix.range }}" "${{ inputs.scale }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: penjaga-jembatan-${{ matrix.chunk }}
+          path: out/kit/frames-${{ matrix.chunk }}
+          retention-days: 5
